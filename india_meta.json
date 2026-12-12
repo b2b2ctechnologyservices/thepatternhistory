@@ -1,0 +1,11 @@
+{
+ "market": "India",
+ "trading_day": "2026-12-10",
+ "stocks_listed": 2584,
+ "stocks_with_prices": 2584,
+ "stocks_current": 2563,
+ "with_pattern": 1163,
+ "volume_shockers": 242,
+ "made_at_utc": "2026-12-12T04:25Z",
+ "seconds": 155
+}
