@@ -26,7 +26,7 @@ import pandas as pd
 import streamlit as st
 
 import rules
-from pattern_history import doc_rules
+from pattern_history import doc_rules, wolfe
 from pattern_history.catalog import RULE_DESC, RULE_NAME, RULES, YEARLY_CHECKS, YEARLY_DESC, YEARLY_NAME
 from pattern_history.data import MARKETS, DataError, ProviderBusy, load_daily, resolve
 from pattern_history.factors import is_independent, label as factor_label, split as split_factors
@@ -289,7 +289,7 @@ button[data-variant="segmented_control"][aria-checked="true"] *{color:#fff!impor
   border:0!important;border-radius:999px!important;font-weight:700!important;height:2.75rem}
 [data-testid="stTextInput"] input{border-radius:999px!important;height:2.75rem;font-weight:600;background:#fff!important}
 [data-testid="stTextInput"] div[data-baseweb="input"]{border-radius:999px!important;border-color:var(--line)!important;background:#fff!important}
-.st-key-chartcard{background:#fff;border-radius:22px;padding:20px 22px!important;box-shadow:0 10px 30px rgba(109,94,245,.10)}
+.st-key-chartcard,.st-key-wolfecard{background:#fff;border-radius:22px;padding:20px 22px!important;box-shadow:0 10px 30px rgba(109,94,245,.10)}
 .start{color:var(--muted);font-size:.95rem;padding:30px 0 0}
 .chipok{display:inline-flex;align-items:center;gap:8px;font-size:.85rem;font-weight:600;color:var(--up);background:#fff;
   padding:7px 14px;border-radius:999px;box-shadow:0 2px 10px rgba(109,94,245,.08)}
@@ -391,7 +391,7 @@ if market == "India":
 q, q_market = st.session_state.get("query", ("", market))
 if not market or not q or q_market != market:
     st.markdown(
-        '<div class="eyebrow">Up to 25+ years of prices · 13 patterns · daily, weekly, monthly &amp; yearly · US &amp; India</div>'
+        f'<div class="eyebrow">Up to 25+ years of prices · {len(RULES)} patterns · daily, weekly, monthly &amp; yearly · US &amp; India</div>'
         '<div class="headline">What happened every time<br>this pattern showed up before?</div>'
         '<div class="sub">Pick a market, type a stock, see the history. '
         + tip("We check a stock's latest daily, weekly, monthly and yearly price bars for well-known chart patterns, "
@@ -506,6 +506,60 @@ def trend_word(bars: pd.DataFrame) -> str:
     return doc_rules.TREND_TEXT[doc_rules.trend_series(rules._add_indicators(bars)).iloc[-1]] if len(bars) else "sideways"
 
 
+# ── Wolfe Wave: the waves themselves, for the card and the up-close chart ──
+WOLFE_STEP = {"daily": pd.offsets.BDay(1), "weekly": pd.offsets.Week(1, weekday=4), "monthly": pd.offsets.BMonthEnd(1)}
+LONGEST_HZ = {"d": "3 months", "w": "6 months", "m": "1 year"}
+
+
+def bar_date(x: float) -> pd.Timestamp:
+    """Date of bar position x on this timeframe; positions past the last bar are projected forward."""
+    last = len(prices) - 1
+    k = int(round(x))
+    return prices.index[k] if k <= last else prices.index[-1] + (k - last) * WOLFE_STEP[tf_key]
+
+
+def wolfe_today():
+    """(today's wave for the picked pattern or None, past waves, how many reached the 1-4 line, how many we can judge)."""
+    waves = [w for w in wolfe.find_waves(prices) if w.i >= tf.start - 1]
+    now = next((w for w in waves if w.i == len(prices) - 1 and w.pattern == pattern), None)
+    past_w = [w for w in waves if w.i < len(prices) - 1 and w.pattern == pattern]
+    hits = [wolfe.reached_target(prices, w, max(HORIZONS)) for w in past_w]
+    return now, past_w, sum(h is True for h in hits), sum(h is not None for h in hits)
+
+
+def wolfe_chart(w) -> alt.LayerChart:
+    """Price around the wave, points 1-5, the 1-3 and 2-4 lines out to where they meet, and the 1-4 target line."""
+    accent = THEMES[market][0]
+    lo = max(0, w.idx[0] - 12)
+    end = max(len(prices) - 1, int(w.apex) + 2)
+    px = prices.iloc[lo:].reset_index().rename(columns={"ts": "date"})
+    bars = alt.Chart(px).mark_rule(color="#C9C6E8").encode(x=alt.X("date:T", title=None),
+                                                         y=alt.Y("low:Q", title=None, scale=alt.Scale(zero=False)),
+                                                         y2="high:Q")
+    close = alt.Chart(px).mark_line(color="#8B86C9", strokeWidth=1.2).encode(x="date:T", y="close:Q")
+    pts = pd.DataFrame({"date": [bar_date(x) for x in w.idx], "price": w.price, "label": ["1", "2", "3", "4", "5"]})
+    path = alt.Chart(pts).mark_line(color=accent, strokeWidth=2.2, point=alt.OverlayMarkDef(size=60, color=accent)) \
+        .encode(x="date:T", y="price:Q", tooltip=[alt.Tooltip("label", title="Point"),
+                                                  alt.Tooltip("date:T", title="Date"),
+                                                  alt.Tooltip("price:Q", format=",.2f", title="Price")])
+    up = w.direction == "LONG"
+    labels = alt.Chart(pts).mark_text(fontWeight="bold", fontSize=13, color="#1E1B4B",
+                                      dy=alt.ExprRef("datum.label == '2' || datum.label == '4' ? " +
+                                                     ("-12 : 14" if up else "14 : -12"))) \
+        .encode(x="date:T", y="price:Q", text="label")
+    rows = []
+    for name, a, b, start in (("1-3 line", 1, 3, w.idx[0]), ("2-4 line", 2, 4, w.idx[1]),
+                              ("1-4 target line", 1, 4, w.idx[0])):
+        for x in (start, min(w.apex, end)):
+            rows.append({"line": name, "date": bar_date(x), "price": w.line(a, b, x)})
+    lines = alt.Chart(pd.DataFrame(rows)).mark_line(strokeDash=[6, 4], strokeWidth=1.6).encode(
+        x="date:T", y="price:Q", detail="line:N",
+        color=alt.Color("line:N", scale=alt.Scale(domain=["1-3 line", "2-4 line", "1-4 target line"],
+                                                  range=["#8B86C9", "#B9B4E6", "#12B886"]),
+                        legend=alt.Legend(orient="top", title=None, labelFont="Inter")))
+    return (bars + close + lines + path + labels).properties(height=300)
+
+
 # ── Which pattern: when several show up, everything below follows the one picked ──
 pattern = None
 if len(firing) > 1:
@@ -576,7 +630,8 @@ if firing:
     if yearly:
         detail = POINTS.get(dir_of[p0], "Just a fact about the year")
     else:
-        sign_n = len([x for x in str(r_first["signs"]).split(", ") if x])
+        own = str(r_first["factors"]) if r_first["rule"] == wolfe.RULE else str(r_first["signs"])
+        sign_n = len([x for x in own.split(", ") if x and x != "wolfe_structure"])
         detail = f"{POINTS.get(dir_of[p0], 'Just a fact')} · {sign_n} supporting sign{'s' if sign_n != 1 else ''}"
     k1.markdown(f'<div class="card"><div class="lab">{esc(tf.label)} pattern '
                 f'{tip(esc(pattern_desc(rule_of[p0], p0)))}</div>'
@@ -587,7 +642,24 @@ else:
                 f'</div><div class="small">None of our {what} showed up on the latest {tf.unit}. That\'s normal.</div>'
                 '</div>', unsafe_allow_html=True)
 
-if tf_key == "daily" and plans:
+wolfe_now = None
+if firing and rule_of.get(pattern) == wolfe.RULE:
+    wolfe_now, wolfe_past, wolfe_hit, wolfe_judged = wolfe_today()
+if wolfe_now is not None:
+    now_line, eta = wolfe_now.target_at(len(prices) - 1), bar_date(wolfe_now.apex)
+    hit_txt = (f"Past waves here reached it {wolfe_hit} of {wolfe_judged} times within {LONGEST_HZ[sfx]}"
+               if wolfe_judged else f"No earlier {tf.label.lower()} wave here to compare")
+    k2.markdown(
+        f'<div class="card"><div class="lab">1-4 target line · hypothetical '
+        + tip("Bill Wolfe's book draws a line through points 1 and 4 and expects the price to head back toward it "
+              "after point 5. If a trade were taken at point 5, the book would aim for this line. The line slopes, "
+              f"so its price changes every {tf.unit}: it is at {currency}{now_line:,.2f} now and at "
+              f"{currency}{wolfe_now.target_at(wolfe_now.apex):,.2f} where the 1-3 and 2-4 lines meet (around "
+              f"{eta:%d %b %Y}, the book's 'estimated time of arrival'). "
+              f"{esc(hit_txt)}. An example for learning, not a suggestion to trade.")
+        + f'</div><div class="big">{currency}{now_line:,.2f}</div><div class="small">{esc(hit_txt)}</div></div>',
+        unsafe_allow_html=True)
+elif tf_key == "daily" and plans:
     top = plan_by_pattern.get(pattern, plans[0])
     cls, lab = ("take", "✓ Would act") if top["decision"] == "TAKE" else ("pass", "✕ Would pass")
     short = (f"Gain is {top['r']:.2f}× the risk; rules need {MIN_R}×" if "reward:risk" in top["reason"]
@@ -673,6 +745,31 @@ if firing:
                 + f'</div><div style="margin-top:6px">{conf_dots(min(ind_n, pl["confidence"]), pl["confidence"])}</div>'
                 f'<div class="small" style="margin-top:2px;font-size:.75rem">{pl["confidence"]}/5 · {ind_n} independent</div>'
                 '</div></div></div>', unsafe_allow_html=True)
+        elif wolfe_now is not None:
+            w = wolfe_now
+            names = ["Start", "First swing", "Past point 1", "Bounce", "Back to point 3's price"]
+            pts_html = "".join(
+                f'<li><b>{k + 1}</b> · {bar_date(x):%d %b %Y} · {currency}{p:,.2f} '
+                f'<span style="color:var(--muted)">{esc(nm)}</span></li>'
+                for k, (x, p, nm) in enumerate(zip(w.idx, w.price, names)))
+            signs = [wolfe.SIGN_TEXT[s] for s in w.signs if s != "wolfe_structure"]
+            st.markdown(
+                f'<div class="card"><div class="lab">The wave, point by point '
+                + tip("Bill Wolfe counts five turns. For a wave that points up: 2 is a top, 3 is a low below the "
+                      "earlier low 1, 4 is the bounce after 3, and 5 is the drop after 4 that reaches 3's price. The "
+                      "lines through 1-3 and 2-4 must squeeze together like a wedge. Waves that point down are the "
+                      "mirror image. Point 5 is the lowest (or highest) price since point 4 so far, so it can still "
+                      "move.")
+                + f'</div><ul style="list-style:none;padding:0;margin:0 0 10px;font-size:.88rem;line-height:1.7">'
+                f'{pts_html}</ul><div class="lab" style="margin:6px 0">Extra signs '
+                + tip("Each adds a point to the confidence. <b>In the sweet zone</b>: between point 3's price and the "
+                      "2-4 line moved over to point 3, where the book likes to start. <b>Past the 1-3 line</b>: the "
+                      "book says point 5 often pokes past it. <b>127-162%</b>: the 4-5 move is 1.27 to 1.62 times the "
+                      "3-4 move, where the Forex Factory thread says waves often turn. <b>Heavy volume</b>: the book "
+                      "looks for heavy 'stopping' volume at point 5.")
+                + '</div><div class="chips">' + ("".join(f'<span class="chip">{esc(x)}</span>' for x in signs)
+                                                 or '<span class="chip">No extra signs</span>') + '</div></div>',
+                unsafe_allow_html=True)
         elif yearly:
             st.markdown(f'<div class="card"><div class="lab">About this check</div><div class="big">'
                         f'{esc(pattern_name(pattern))}</div><div class="small">{esc(pattern_desc(rule_key, pattern))} '
@@ -726,6 +823,17 @@ if firing:
                         f'<span><i style="background:var(--down)"></i>{bad.lower()}</span>'
                         f'<span><i style="background:{accent}"></i>not known yet</span></div>', unsafe_allow_html=True)
 
+if wolfe_now is not None:
+    st.write("")
+    with st.container(key="wolfecard", border=False):
+        st.markdown(f'<div class="lab" style="margin:0 0 4px">This wave up close · {esc(tf.label.lower())} bars '
+                    + tip("Grey bars: each " + tf.unit + "'s high-to-low range. The numbered line joins the wave's five "
+                          "turns. Dashed lines: the 1-3 and 2-4 lines run until they meet, and the green 1-4 line is "
+                          "where the book expects the move after point 5 to head. Hypothetical, not a forecast.")
+                    + '</div>', unsafe_allow_html=True)
+        st.altair_chart(wolfe_chart(wolfe_now).configure_view(strokeWidth=0).configure_axis(
+            grid=False, labelColor="#6B6A8A", domain=False, tickColor="#E4E1FB", labelFont="Inter"), width="stretch")
+
 # ── Fold-out details ────────────────────────────────────────────────────────
 st.write("")
 if pattern is not None and n_past:
@@ -763,8 +871,10 @@ with st.expander(f"All {what} checked · {today[col].nunique()} {WHEN[tf_key]}")
     st.dataframe(checked, hide_index=True, width="stretch",
                  column_config={"What it looks for": st.column_config.TextColumn(width="large")})
     if not yearly:
-        st.caption("A pattern only counts when at least 2 of its signs agree. The last 3 come from the trend-and-level "
-                   "method (trend and major levels first, then supporting signs).")
+        st.caption("A pattern only counts when at least 2 of its signs agree, except the Wolfe Wave, which counts once "
+                   "its five turns are in place. Major average test, First pullback to the 20 and Bow tie come from "
+                   "the trend-and-level method. The Wolfe Wave follows Bill Wolfe's book and the Forex Factory "
+                   "thread 'Wolfe Waves: get in the zone'.")
 
 evidence = (hist[hist["pattern"].isin(firing)] if firing else hist).copy()
 evidence.insert(0, "ticker", ticker)
