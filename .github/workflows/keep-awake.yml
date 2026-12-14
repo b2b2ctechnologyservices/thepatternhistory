@@ -1,0 +1,24 @@
+# Streamlit Community Cloud puts an app to sleep after about 12 hours with no
+# visitors. This opens the site in a headless browser every few hours so it
+# stays awake (and wakes it if it fell asleep anyway).
+name: Keep site awake
+
+on:
+  schedule:
+    - cron: "17 */4 * * *"   # every 4 hours, at :17 past
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  visit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - run: python scripts/keep_awake.py https://thepatternhistory.streamlit.app/
