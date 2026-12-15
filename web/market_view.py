@@ -13,6 +13,7 @@ import pandas as pd
 import streamlit as st
 
 from pattern_history.catalog import RULE_NAME
+from pattern_history.data import fresh_since, market_open
 from pattern_history.market_scan import VOLUME_SHOCK
 
 REPO = Path(__file__).resolve().parent.parent
@@ -39,6 +40,44 @@ def load_scan() -> tuple[pd.DataFrame, dict]:
     return df, meta
 
 
+REPO_API = "https://api.github.com/repos/b2b2ctechnologyservices/thepatternhistory"
+SCAN_MINUTES = 4  # a full scan on GitHub Actions takes about 3 minutes
+_last_start: list[float] = [0.0]  # shared by every visitor of this server process
+
+
+def is_stale(meta: dict) -> bool:
+    """Older than an hour while NSE is open, or made before the latest close settled."""
+    made = pd.Timestamp(meta["made_at_utc"])
+    now = pd.Timestamp.now(tz="UTC")
+    limit = now - pd.Timedelta(hours=1) if market_open("X.NS") else pd.Timestamp(fresh_since("X.NS"))
+    return made < limit
+
+
+def start_scan() -> str:
+    """
+    Ask GitHub to run the NSE scan now (GitHub's own timer is unreliable).
+    Needs GH_DISPATCH_TOKEN in the Streamlit secrets: a fine-grained token for
+    this repo with "Actions: read and write". Returns "started", "running" or "no-token".
+    """
+    import time
+
+    token = os.getenv("GH_DISPATCH_TOKEN", "").strip()
+    if not token:
+        return "no-token"
+    if time.time() - _last_start[0] < SCAN_MINUTES * 60:
+        return "running"
+    req = urllib.request.Request(
+        f"{REPO_API}/actions/workflows/india-scan.yml/dispatches", data=b'{"ref":"main"}', method="POST",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                 "User-Agent": "ThePatternHistory"})
+    try:
+        urllib.request.urlopen(req, timeout=15).close()
+    except Exception:
+        return "no-token"
+    _last_start[0] = time.time()
+    return "started"
+
+
 def _size(rank: int) -> str:
     # SEBI's grouping by market value: top 100 large, next 150 mid, the rest small.
     return "Large" if rank <= 100 else "Mid" if rank <= 250 else "Small"
@@ -54,6 +93,31 @@ def render(esc, tip, footer, pick_stock) -> None:
         return
 
     day = pd.Timestamp(meta["trading_day"])
+    made = pd.Timestamp(meta["made_at_utc"]).tz_convert("Asia/Kolkata")
+    r1, r2 = st.columns([4, 1], vertical_alignment="center")
+    pressed = r2.button("↻ Refresh now", width="stretch", key="m_refresh",
+                        help="Scan every NSE stock again with the latest prices (takes about 3 minutes).")
+    state = start_scan() if (pressed or is_stale(meta)) else ""
+    if state in ("started", "running"):
+        st.session_state["m_waiting_since"] = meta["made_at_utc"]
+    waiting = st.session_state.get("m_waiting_since") == meta["made_at_utc"]
+    if waiting:
+        r1.info(f"Fetching the latest prices for every NSE stock. This takes about {SCAN_MINUTES} minutes; "
+                f"the list below (from {made:%d %b, %I:%M %p} IST) will update by itself.")
+    elif pressed and state == "no-token":
+        load_scan.clear()
+        r1.warning("Showing the newest list there is. Starting a fresh scan from here needs one setting in the "
+                   "site's secrets (GH_DISPATCH_TOKEN).")
+    if waiting:
+        @st.fragment(run_every=30)
+        def _poll():
+            load_scan.clear()
+            _, m = load_scan()
+            if m["made_at_utc"] != st.session_state.get("m_waiting_since"):
+                st.session_state.pop("m_waiting_since", None)
+                st.rerun()
+        _poll()
+
     rank = dict(zip(df["symbol"], df["size_rank"]))  # rank in the whole NSE market, from the scan
     df["Size"] = [_size(rank[s]) for s in df["symbol"]]
     pats = df[df["pattern"] != ""]
@@ -62,8 +126,9 @@ def render(esc, tip, footer, pick_stock) -> None:
 
     st.markdown(
         f'<div class="eyebrow"><b>All NSE stocks</b> {day:%a %d %b %Y} · {meta["stocks_current"]:,} stocks checked '
-        + tip("Once a day, after the NSE closes, we check the latest daily price bar of every NSE stock Yahoo Finance "
-              "lists for the same patterns as the single-stock page. Stocks with no trade that day are left out.")
+        + tip("Every hour while the NSE is open, and after it closes, we check the latest daily price bar of every NSE "
+              "stock Yahoo Finance lists for the same patterns as the single-stock page. Stocks with no trade that day "
+              "are left out. Tap Refresh now to check again straight away.")
         + f'</div><div class="headline">{n_pat:,} stocks showed a daily pattern on {day:%d %b}.</div>'
         f'<div class="sub">{n_ok:,} of them also meet the rule checklist, and {n_vol:,} stocks traded at least '
         f'{VOLUME_SHOCK:g}× their usual volume. Tap a row to see what happened every time before. This is a list of '

@@ -88,11 +88,13 @@ BOWTIE_TEXT = {
 }
 
 # Upstox token for live NSE prices: set it in the Streamlit app's Secrets, never in the repo.
-try:
-    if st.secrets.get("UPSTOX_ACCESS_TOKEN"):
-        os.environ["UPSTOX_ACCESS_TOKEN"] = str(st.secrets["UPSTOX_ACCESS_TOKEN"])
-except Exception:  # no secrets file (e.g. running locally)
-    pass
+# GH_DISPATCH_TOKEN lets the "Refresh now" button start the NSE scan on GitHub.
+for _secret in ("UPSTOX_ACCESS_TOKEN", "GH_DISPATCH_TOKEN"):
+    try:
+        if st.secrets.get(_secret):
+            os.environ[_secret] = str(st.secrets[_secret])
+    except Exception:  # no secrets file (e.g. running locally)
+        pass
 
 ASSETS = Path(__file__).resolve().parent / "assets"
 st.set_page_config(page_title="ThePatternHistory", page_icon=str(ASSETS / "icon.png"), layout="wide")
@@ -105,14 +107,14 @@ def _b64(name: str) -> str:
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False, max_entries=200)
-def get_history(ticker: str, fresh: str) -> dict:
+def get_history(ticker: str, fresh: str, refreshed: str = "") -> dict:
     """Every timeframe for a ticker: {"daily": TimeframeResult, "weekly": ..., "monthly": ..., "yearly": ...}.
     `fresh` (freshness_stamp) changes after each market close, so a new close is never hidden by this cache."""
-    return scan_all(load_daily(ticker, years=0))
+    return scan_all(load_daily(ticker, years=0, use_cache=not refreshed))  # Refresh button: download again
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False, max_entries=200)
-def get_plans(ticker: str, _prices: pd.DataFrame, last_date, fresh: str) -> tuple[dict, list[dict]]:
+def get_plans(ticker: str, _prices: pd.DataFrame, last_date, fresh: str, refreshed: str = "") -> tuple[dict, list[dict]]:
     return todays_plans(ticker, _prices)
 
 
@@ -440,7 +442,7 @@ ticker, company = candidates[choice]["symbol"], candidates[choice]["name"]
 
 busy(f"Scanning {company} ({ticker})…")
 try:
-    results = get_history(ticker, freshness_stamp(ticker))
+    results = get_history(ticker, freshness_stamp(ticker), st.session_state.get(f"refreshed::{ticker}", ""))
 except ProviderBusy as e:
     strip.error(str(e)); footer(); st.stop()
 except DataError as e:
@@ -452,14 +454,24 @@ except Exception as e:
 
 daily_prices = results["daily"].bars
 currency = "₹" if market == "India" else "$"
-context, plans = get_plans(ticker, daily_prices, daily_prices.index[-1], freshness_stamp(ticker))
+context, plans = get_plans(ticker, daily_prices, daily_prices.index[-1], freshness_stamp(ticker),
+                           st.session_state.get(f"refreshed::{ticker}", ""))
 plan_by_pattern = {p["pattern"]: p for p in plans}
 day_close = float(daily_prices["close"].iloc[-1])
 
 with strip.container():
-    a, b = st.columns([4, 1.2], vertical_alignment="center") if len(candidates) > 1 else (st.container(), None)
-    a.markdown(f'<span class="chipok">✓ Scanned {esc(ticker)} · {len(daily_prices):,} days of prices, '
-               'checked on 4 timeframes</span>', unsafe_allow_html=True)
+    a, r, b = st.columns([4, 1, 1.2], vertical_alignment="center")
+    a.markdown(f'<span class="chipok">✓ Scanned {esc(ticker)} · {len(daily_prices):,} days of prices up to '
+               f'{daily_prices.index[-1]:%d %b}, checked on 4 timeframes</span>', unsafe_allow_html=True)
+    if r.button("↻ Refresh", width="stretch", key=f"refresh_btn::{ticker}",
+                help="Download the latest prices now and check the patterns again (takes up to a minute)."):
+        import time as _time
+
+        st.session_state[f"refreshed::{ticker}"] = str(_time.time())
+        get_minutes.clear()
+        st.rerun()
+    if len(candidates) <= 1:
+        b = None
     if b is not None:
         with b.popover("Not this company?", width="stretch"):
             st.radio("Other matches", range(len(candidates)), index=choice, key=pick_key,
