@@ -63,7 +63,7 @@ def render(esc, tip, footer, pick_stock) -> None:
     st.markdown(
         f'<div class="eyebrow"><b>All NSE stocks</b> {day:%a %d %b %Y} · {meta["stocks_current"]:,} stocks checked '
         + tip("Once a day, after the NSE closes, we check the latest daily price bar of every NSE stock Yahoo Finance "
-              "lists for the same patterns as the single-stock page. Stocks with no trade that day are left out.")
+              "lists for the same patterns as the single-stock page. Stocks with no price data that day are left out.")
         + f'</div><div class="headline">{n_pat:,} stocks showed a daily pattern on {day:%d %b}.</div>'
         f'<div class="sub">{n_ok:,} of them also meet the rule checklist, and {n_vol:,} stocks traded at least '
         f'{VOLUME_SHOCK:g}× their usual volume. Tap a row to see what happened every time before. This is a list of '
@@ -77,7 +77,7 @@ def render(esc, tip, footer, pick_stock) -> None:
                                     key="m_size") or "All"
         only_vol = f3.toggle("Volume shockers only", key="m_vol",
                              help=f"Today's volume is at least {VOLUME_SHOCK:g}× the average of the 20 trading days "
-                                  "before. Unusual volume often comes with news or big buyers/sellers.")
+                                  "before. Unusual volume often comes with news or large orders.")
         only_ok = f4.toggle("Meets the rule checklist", value=True, key="m_ok",
                             help="Only patterns at a meaningful price level, with at least 2 supporting factors, "
                                  "and not fighting the bigger (weekly) trend.")

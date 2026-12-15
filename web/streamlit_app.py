@@ -161,22 +161,21 @@ def tiles(items: list[str], cols: int = 3) -> None:
 
 
 def plain_reason(pl: dict, currency: str) -> str:
-    """The rules' TAKE / SKIP decision, in words a first-time visitor understands."""
+    """Whether the fixed rules' conditions are met, in neutral words a first-time visitor understands."""
     risk, reward = abs(pl["entry"] - pl["stop"]), abs(pl["target"] - pl["entry"])
-    money = f"risking {currency}{risk:,.2f} per share to possibly gain {currency}{reward:,.2f}"
+    money = f"{currency}{risk:,.2f} to the loss limit vs {currency}{reward:,.2f} to the gain level"
     if pl["decision"] == "NOT CONSIDERED":
-        return ("No. The rules only ever look at the day's strongest pattern, and this isn't it, "
-                "so they would ignore it.")
+        return ("Not checked further. The rules only ever look at the day's strongest pattern, and this isn't it.")
     if pl["decision"] == "TAKE":
-        return (f"Yes, they would. The possible gain is {pl['r']:.2f} times the possible loss ({money}); the rules "
-                f"want at least {MIN_R}×. And {pl['confidence']} signs line up; they want at least {MIN_CONFIDENCE}.")
+        return (f"The conditions are met. The possible gain is {pl['r']:.2f} times the possible loss ({money}); the "
+                f"rules want at least {MIN_R}×. And {pl['confidence']} signs line up; they want at least {MIN_CONFIDENCE}.")
     if pl["confidence"] < MIN_CONFIDENCE:
-        return (f"No. The rules want at least {MIN_CONFIDENCE} signs lining up before they act, "
+        return (f"The conditions are not met. The rules want at least {MIN_CONFIDENCE} signs lining up, "
                 f"and found only {pl['confidence']}.")
     if "reward:risk" in pl["reason"]:
-        return (f"No, but it's close. The rules only act when the possible gain is at least {MIN_R} times the "
-                f"possible loss. Here it's {pl['r']:.2f} times ({money}), just short, so they would pass.")
-    return "No. The rules couldn't place sensible exit prices for this pattern, so they would pass."
+        return (f"The conditions are not met, but it's close. The rules want the possible gain to be at least {MIN_R} "
+                f"times the possible loss. Here it's {pl['r']:.2f} times ({money}).")
+    return "The conditions are not met. The rules couldn't place sensible price levels for this pattern."
 
 
 def confidence_html(pattern: str, factors, confidence: int) -> str:
@@ -257,15 +256,15 @@ def donut(up: float, down: float, size: int = 190) -> str:
 
 def ladder(pl: dict) -> str:
     short = pl["direction"] == "SHORT"
-    rows = [("Stop", pl["stop"], "var(--down)"), ("Entry", pl["entry"], "var(--acc)"),
-            ("Target", pl["target"], "var(--up)")]
+    rows = [("Loss limit", pl["stop"], "var(--down)"), ("Start", pl["entry"], "var(--acc)"),
+            ("Gain level", pl["target"], "var(--up)")]
     if not short:
         rows = rows[::-1]
     ys = [16, 62, 118] if short else [16, 72, 118]
     y_entry = ys[1]
     out = ""
     for (lab, val, col), y in zip(rows, ys):
-        dash = "0" if lab == "Entry" else "5 4"
+        dash = "0" if lab == "Start" else "5 4"
         out += (f'<line x1="70" x2="196" y1="{y}" y2="{y}" stroke="{col}" stroke-width="2.5" stroke-dasharray="{dash}"/>'
                 f'<text x="0" y="{y+4}" font-size="12" fill="var(--muted)">{lab}</text>'
                 f'<text x="204" y="{y+5}" font-size="15" font-weight="700" fill="var(--text)">{val:,.2f}</text>')
@@ -640,12 +639,14 @@ else:
 
 if tf_key == "daily" and plans:
     top = plan_by_pattern.get(pattern, plans[0])
-    cls, lab = ("take", "✓ Would act") if top["decision"] == "TAKE" else ("pass", "✕ Would pass")
-    short = (f"Gain is {top['r']:.2f}× the risk; rules need {MIN_R}×" if "reward:risk" in top["reason"]
+    cls, lab = (("take", "✓ Conditions met") if top["decision"] == "TAKE" else
+                ("none", "— Not checked") if top["decision"] == "NOT CONSIDERED" else ("pass", "✕ Not met"))
+    short = (f"Possible gain is {top['r']:.2f}× the possible loss; rules want {MIN_R}×" if "reward:risk" in top["reason"]
              else f"{top['confidence']} signs line up" if top["decision"] == "TAKE"
-             else f"Needs {MIN_CONFIDENCE}+ signs" if top["confidence"] < MIN_CONFIDENCE else "No sensible exit prices")
-    k2.markdown(f'<div class="card"><div class="lab">Would the rules act? '
-                f'{tip("We test this daily pattern against one fixed set of trading rules. " + esc(plain_reason(top, currency)) + " This shows how those rules behave; it is not a recommendation.")}</div>'
+             else "Not the day's strongest pattern" if top["decision"] == "NOT CONSIDERED"
+             else f"Needs {MIN_CONFIDENCE}+ signs" if top["confidence"] < MIN_CONFIDENCE else "No sensible price levels")
+    k2.markdown(f'<div class="card"><div class="lab">Rules check '
+                f'{tip("We check this daily pattern against one fixed set of rules, to show how those rules behave. " + esc(plain_reason(top, currency)) + " This is not advice or a recommendation.")}</div>'
                 f'<span class="pillv {cls}">{lab}</span><div class="small">{esc(short)}</div></div>',
                 unsafe_allow_html=True)
 elif firing and not yearly:
@@ -658,8 +659,8 @@ elif firing and not yearly:
                 f'<div class="small">{"Location, factors and trend line up" if ok else esc(doc_rules.why_not(r_first)).capitalize()}'
                 '</div></div>', unsafe_allow_html=True)
 else:
-    k2.markdown('<div class="card"><div class="lab">Would the rules act?</div><span class="pillv none">— Nothing to check</span>'
-                f'<div class="small">{"Yearly checks are simple facts, so there is no setup to judge." if yearly and firing else "No pattern, so nothing to act on."}'
+    k2.markdown('<div class="card"><div class="lab">Rules check</div><span class="pillv none">— Nothing to check</span>'
+                f'<div class="small">{"Yearly checks are simple facts, so there is no setup to judge." if yearly and firing else "No pattern, so nothing to check."}'
                 '</div></div>', unsafe_allow_html=True)
 
 mood, chips = [], []
@@ -705,19 +706,20 @@ if firing:
     with d1:
         if pl:
             ind_n = len(split_factors(pattern, pl["factors"])[1])
-            bet = "falls (a 'short')" if pl["direction"] == "SHORT" else "rises (a 'long')"
+            way = "down" if pl["direction"] == "SHORT" else "up"
             risk, reward = abs(pl["entry"] - pl["stop"]), abs(pl["target"] - pl["entry"])
             st.markdown(
-                f'<div class="card"><div class="lab">Trade example · not advice '
-                + tip(f"To make the pattern easier to picture: what a trade could look like if someone followed these "
-                      f"rules exactly, betting the price {bet}. <b>Entry</b> is where it would start, <b>Stop</b> where it "
-                      "would get out to keep a loss small, <b>Target</b> where it would take its gain. An example for "
-                      "learning, not a suggestion to trade.") + '</div>'
+                f'<div class="card"><div class="lab">Hypothetical price levels · not advice '
+                + tip(f"To make the pattern easier to picture: if a trade were taken by someone following these rules "
+                      f"exactly, it could look like this. The pattern points {way}. <b>Start</b> is today's closing "
+                      "price, <b>Loss limit</b> is where the rules would call the pattern wrong, and <b>Gain level</b> "
+                      "is where the rules would call it done. For learning only; we never tell anyone to trade.")
+                + '</div>'
                 + ladder(pl)
                 + '<div style="display:flex;justify-content:space-between;gap:12px;margin-top:12px;flex-wrap:wrap">'
-                f'<div><div class="lab" style="margin:0">Reward : risk '
-                + tip(f"Possible gain ÷ possible loss: risking {currency}{risk:,.2f} per share to possibly gain "
-                      f"{currency}{reward:,.2f}. The rules want {MIN_R}× or more.")
+                f'<div><div class="lab" style="margin:0">Gain vs loss '
+                + tip(f"Possible gain ÷ possible loss: {currency}{reward:,.2f} from Start to the gain level, "
+                      f"{currency}{risk:,.2f} from Start to the loss limit. The rules want {MIN_R}× or more.")
                 + f'</div><div class="num">{pl["r"]:.2f}×</div></div>'
                 f'<div><div class="lab" style="margin:0">Confidence '
                 + tip(confidence_html(pattern, pl["factors"], pl["confidence"]))
@@ -732,9 +734,9 @@ if firing:
         else:
             r0 = today[today["pattern"] == pattern].iloc[0]
             signs = [x for x in str(r0["signs"]).split(", ") if x]
-            why = ("Trade examples are only worked out for daily patterns." if tf_key != "daily" else
-                   "Trade examples are only worked out for the 10 classic patterns." if rule_key.startswith("doc_")
-                   else "These rules didn't work out trade levels for this pattern today.")
+            why = ("Hypothetical price levels are only worked out for daily patterns." if tf_key != "daily" else
+                   "Hypothetical price levels are only worked out for the 10 classic patterns." if rule_key.startswith("doc_")
+                   else "These rules didn't work out price levels for this pattern today.")
             st.markdown(
                 f'<div class="card"><div class="lab">What backs it up {tip(esc(why) + " Here we show the supporting signs and the history instead.")}</div>'
                 f'<div class="chips">' + ("".join(f'<span class="chip">{esc(s)}</span>' for s in signs)
