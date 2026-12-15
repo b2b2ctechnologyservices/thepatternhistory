@@ -114,7 +114,7 @@ def get_history(ticker: str, fresh: str, refreshed: str = "") -> dict:
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False, max_entries=200)
-def get_plans(ticker: str, _prices: pd.DataFrame, last_date, fresh: str) -> tuple[dict, list[dict]]:
+def get_plans(ticker: str, _prices: pd.DataFrame, last_date, fresh: str, refreshed: str = "") -> tuple[dict, list[dict]]:
     return todays_plans(ticker, _prices)
 
 
@@ -454,7 +454,8 @@ except Exception as e:
 
 daily_prices = results["daily"].bars
 currency = "₹" if market == "India" else "$"
-context, plans = get_plans(ticker, daily_prices, daily_prices.index[-1], freshness_stamp(ticker))
+context, plans = get_plans(ticker, daily_prices, daily_prices.index[-1], freshness_stamp(ticker),
+                           st.session_state.get(f"refreshed::{ticker}", ""))
 plan_by_pattern = {p["pattern"]: p for p in plans}
 day_close = float(daily_prices["close"].iloc[-1])
 
