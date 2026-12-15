@@ -31,3 +31,12 @@ def test_overlay_falls_back_on_error(monkeypatch):
     yahoo = _bars(["2026-12-10"], [101.0])
     monkeypatch.setattr(live, "upstox_key", lambda t: (_ for _ in ()).throw(OSError("down")))
     assert live.overlay_india("SBIN.NS", yahoo).equals(yahoo)
+
+
+def test_minutes_fall_back_to_yahoo(monkeypatch):
+    monkeypatch.setattr(live, "upstox_key", lambda t: "NSE_EQ|X")
+    monkeypatch.setattr(live, "_upstox_minutes", lambda key: (_ for _ in ()).throw(OSError("down")))
+    yahoo = _bars(["2026-12-15 09:15"], [10.0])
+    monkeypatch.setattr(live, "_yahoo_minutes", lambda t: yahoo)
+    df, src = live.minute_candles("SBIN.NS")
+    assert src == "Yahoo Finance" and df.equals(yahoo)

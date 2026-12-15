@@ -117,11 +117,15 @@ def _yahoo_minutes(ticker: str) -> pd.DataFrame:
 
 def minute_candles(ticker: str) -> tuple[pd.DataFrame, str]:
     """(1-minute candles for the latest session, source name). Empty frame if unavailable."""
-    try:
-        if market_of(ticker) == "India":
+    if market_of(ticker) == "India":
+        try:
             key = upstox_key(ticker)
-            if key:
-                return _upstox_minutes(key), "Upstox"
+            df = _upstox_minutes(key) if key else None
+            if df is not None and not df.empty:
+                return df, "Upstox"
+        except Exception:
+            pass  # fall back to Yahoo below
+    try:
         return _yahoo_minutes(ticker), "Yahoo Finance"
     except Exception:
         return pd.DataFrame(columns=COLS), ""
