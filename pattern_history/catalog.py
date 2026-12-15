@@ -1,5 +1,5 @@
 """Plain-English names and descriptions for each rule: the detectors in rules.py, the rule-document
-patterns in doc_rules.py, and the yearly checks."""
+patterns in doc_rules.py, the Wolfe Wave (wolfe.py), and the yearly checks."""
 
 RULES = [
     ("_detect_inside_bar", "Inside bar",
@@ -36,7 +36,14 @@ DOC_RULES = [
      "The 20 and 50-bar averages are meeting, and the price reaches that spot coming from a big move: "
      "a level where the move can stall."),
 ]
-RULES = RULES + DOC_RULES
+# Wolfe Wave (pattern_history/wolfe.py), from Bill Wolfe's book and the Forex Factory thread.
+WOLFE_RULES = [
+    ("wolfe_wave", "Wolfe Wave",
+     "Five swings that squeeze into a wedge: point 3 goes past point 1, point 4 bounces back, and point 5 reaches "
+     "point 3's price, often poking past the line through 1 and 3. The book expects a turn there, back toward a "
+     "line drawn through points 1 and 4."),
+]
+RULES = RULES + DOC_RULES + WOLFE_RULES
 
 # Yearly checks (pattern_history/yearly.py), keyed by pattern code.
 YEARLY_CHECKS = [

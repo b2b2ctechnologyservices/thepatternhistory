@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from . import doc_rules, yearly
+from . import doc_rules, wolfe, yearly
 from .history import replay
 from .timeframes import DAILY, MONTHLY, TIMEFRAMES, WEEKLY, YEARLY, Timeframe, bars_for, is_complete
 
@@ -25,14 +25,16 @@ DAILY_YEARS = 25
 class TimeframeResult:
     tf: Timeframe
     bars: pd.DataFrame       # OHLCV bars on this timeframe
-    hist: pd.DataFrame       # every past firing (original + doc patterns), annotated
+    hist: pd.DataFrame       # every past firing (original + doc patterns + Wolfe Wave), annotated
     partial: bool = False    # yearly only: last bar is the year so far
 
 
 def _patterns(bars: pd.DataFrame, tf: Timeframe, bigger: pd.Series | None) -> pd.DataFrame:
     orig = replay(bars, horizons=tf.horizons, suffix=tf.suffix, start=tf.start)
     new = doc_rules.replay_doc(bars, tf.horizons, tf.suffix, tf.start)
-    both = pd.concat([x for x in (orig, new) if not x.empty], ignore_index=True) if not (orig.empty and new.empty) else orig
+    ww = wolfe.replay_wolfe(bars, tf.horizons, tf.suffix, tf.start)
+    parts = [x for x in (orig, new, ww) if not x.empty]
+    both = pd.concat(parts, ignore_index=True) if parts else orig
     both = both.sort_values("date", kind="stable").reset_index(drop=True)
     return doc_rules.annotate(bars, both, bigger)
 

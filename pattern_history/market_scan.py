@@ -19,7 +19,7 @@ import time
 import numpy as np
 import pandas as pd
 
-from . import doc_rules
+from . import doc_rules, wolfe
 from .history import replay
 from .timeframes import DAILY, WEEKLY, bars_for
 
@@ -34,7 +34,8 @@ def latest_patterns(daily: pd.DataFrame) -> pd.DataFrame:
     n = len(daily)
     orig = replay(daily, horizons=DAILY.horizons, suffix=DAILY.suffix, start=n)
     new = doc_rules.replay_doc(daily, DAILY.horizons, DAILY.suffix, n)
-    parts = [x for x in (orig, new) if not x.empty]
+    ww = wolfe.replay_wolfe(daily, DAILY.horizons, DAILY.suffix, n)
+    parts = [x for x in (orig, new, ww) if not x.empty]
     if not parts:
         return pd.DataFrame()
     both = pd.concat(parts, ignore_index=True)
