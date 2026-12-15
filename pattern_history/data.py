@@ -62,8 +62,9 @@ def fresh_since(ticker: str, now: datetime | None = None) -> datetime:
       15-minute slot, so today's still-forming bar keeps updating.
     - Otherwise: SETTLE after the latest weekday close, so the first visit
       after the close always fetches the finished day.
-    Exchange holidays are treated like normal weekdays; that only costs one
-    extra download on those days.
+    Exchange holidays are treated like normal weekdays: on those days a stock
+    someone is viewing is re-downloaded at most every 15 minutes during the
+    usual hours. Cheaper than keeping a holiday calendar.
     """
     tz, open_t, close_t = _SESSIONS[market_of(ticker)]
     now = (now or datetime.now(timezone.utc)).astimezone(tz)
