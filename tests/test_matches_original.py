@@ -97,7 +97,7 @@ def test_live_25y_matches_original(symbol):
     from pattern_history.data import DataError, load_daily
 
     try:
-        df = load_daily(symbol, years=25)
+        df = load_daily(symbol, years=25, live=False)
     except DataError as e:
         pytest.skip(f"no data for {symbol}: {e}")
     except Exception as e:  # network blocked etc.
