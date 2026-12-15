@@ -24,11 +24,14 @@ def _fetch(name: str) -> str:
     local = REPO / "scan" / "out" / name
     if local.exists():  # running locally after `python scan/run_india.py`
         return local.read_text()
-    with urllib.request.urlopen(SCAN_URL + name, timeout=20) as r:
+    import time
+
+    # The ?t= changes every 5 minutes so GitHub's CDN can't hand back an old copy for long.
+    with urllib.request.urlopen(f"{SCAN_URL}{name}?t={int(time.time() // 300)}", timeout=20) as r:
         return r.read().decode()
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
+@st.cache_data(ttl=300, show_spinner=False)
 def load_scan() -> tuple[pd.DataFrame, dict]:
     meta = json.loads(_fetch("india_meta.json"))
     df = pd.read_csv(StringIO(_fetch("india_latest.csv")), keep_default_na=False, na_values=[""])
@@ -118,6 +121,8 @@ def render(esc, tip, footer, pick_stock) -> None:
                  column_config={"Price ₹": st.column_config.NumberColumn(format="%.2f")})
     st.download_button("⬇ Download this list (CSV)", table.to_csv(index=False).encode(),
                        file_name=f"nse_patterns_{day:%Y%m%d}.csv", mime="text/csv")
-    st.caption(f"Made {html.escape(meta['made_at_utc'])} from Yahoo Finance prices (adjusted). Daily patterns only. "
-               "Past patterns do not guarantee future results.")
+    made = pd.Timestamp(meta["made_at_utc"]).tz_convert("Asia/Kolkata")
+    st.caption(f"Updated {made:%a %d %b, %I:%M %p} IST from Yahoo Finance prices (adjusted). The list is refreshed "
+               "every hour while NSE is open (today's bars are so far) and again after the close. Daily patterns "
+               "only. Past patterns do not guarantee future results.")
     footer()

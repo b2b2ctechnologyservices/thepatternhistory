@@ -1,4 +1,4 @@
-# Once a day after the NSE close: check every NSE stock's latest daily bar and
+# Hourly while NSE is open, then after the close: check every NSE stock's latest daily bar and
 # publish the list to the `scan-data` branch, which the website reads.
 name: India daily scan
 
@@ -6,6 +6,7 @@ on:
   schedule:
     # GitHub often starts scheduled jobs hours late or skips them, so ask three
     # times after the 3:30 PM IST close (10:00 UTC). Later runs just refresh it.
+    - cron: "50 3-9 * * 1-5"  # hourly while NSE is open (9:20 AM - 3:20 PM IST): today's list so far
     - cron: "45 10 * * 1-5"   # 4:15 PM IST
     - cron: "15 12 * * 1-5"   # 5:45 PM IST
     - cron: "30 15 * * 1-5"   # 9:00 PM IST
