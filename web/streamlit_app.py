@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import html
 import io
+import os
 import sys
 from pathlib import Path
 
@@ -28,7 +29,8 @@ import streamlit as st
 import rules
 from pattern_history import doc_rules
 from pattern_history.catalog import RULE_DESC, RULE_NAME, RULES, YEARLY_CHECKS, YEARLY_DESC, YEARLY_NAME
-from pattern_history.data import MARKETS, DataError, ProviderBusy, freshness_stamp, load_daily, resolve
+from pattern_history.data import MARKETS, DataError, ProviderBusy, freshness_stamp, load_daily, market_open, resolve
+from pattern_history.live import minute_candles, now_local
 from pattern_history.factors import is_independent, label as factor_label, split as split_factors
 from pattern_history.plan import MIN_CONFIDENCE, MIN_R, todays_plans
 from pattern_history.history import directional, outlook, rule_stats
@@ -85,6 +87,13 @@ BOWTIE_TEXT = {
             "which can come before a fall",
 }
 
+# Upstox token for live NSE prices: set it in the Streamlit app's Secrets, never in the repo.
+try:
+    if st.secrets.get("UPSTOX_ACCESS_TOKEN"):
+        os.environ["UPSTOX_ACCESS_TOKEN"] = str(st.secrets["UPSTOX_ACCESS_TOKEN"])
+except Exception:  # no secrets file (e.g. running locally)
+    pass
+
 ASSETS = Path(__file__).resolve().parent / "assets"
 st.set_page_config(page_title="ThePatternHistory", page_icon=str(ASSETS / "icon.png"), layout="wide")
 
@@ -105,6 +114,11 @@ def get_history(ticker: str, fresh: str) -> dict:
 @st.cache_data(ttl=6 * 3600, show_spinner=False, max_entries=200)
 def get_plans(ticker: str, _prices: pd.DataFrame, last_date, fresh: str) -> tuple[dict, list[dict]]:
     return todays_plans(ticker, _prices)
+
+
+@st.cache_data(ttl=55, show_spinner=False, max_entries=200)
+def get_minutes(ticker: str) -> tuple[pd.DataFrame, str]:
+    return minute_candles(ticker)
 
 
 @st.cache_data(ttl=3600, show_spinner=False, max_entries=500)
@@ -459,6 +473,42 @@ def keep(key: str, fallback) -> dict:
         st.session_state[f"_last_{key}"] = st.session_state[key]
     return {"key": key, "on_change": _cb}
 
+
+# ── Live: the latest session, minute by minute ─────────────────────────────
+def live_panel() -> None:
+    mins, source = get_minutes(ticker)
+    if mins.empty:
+        return
+    is_open = market_open(ticker)
+    session = mins.index[-1].normalize()
+    before = daily_prices[daily_prices.index < session]
+    prev = float(before["close"].iloc[-1]) if len(before) else float(mins["open"].iloc[0])
+    last = float(mins["close"].iloc[-1])
+    chg = last / prev - 1 if prev else 0.0
+    zone = "IST" if market == "India" else "ET"
+    when = (f"Live · last minute {mins.index[-1]:%H:%M} {zone} · updates every minute" if is_open else
+            f"Market closed · last session {session:%a %d %b}, closed at {mins.index[-1]:%H:%M} {zone}")
+    with st.expander("Live price, minute by minute", expanded=is_open):
+        st.markdown(
+            f'<div class="big">{currency}{last:,.2f} <span class="small" style="color:var(--{"up" if chg >= 0 else "down"})">'
+            f'{chg:+.2%} vs previous close</span></div><div class="small">{esc(when)} · source: {esc(source)}. Each candle is one minute: the thin line '
+            'is its high and low, the box its open and close (green if it closed higher). The pattern check '
+            'below uses these prices too, and is re-run every 15 minutes while the market is open.</div>',
+            unsafe_allow_html=True)
+        df = mins.reset_index().rename(columns={"ts": "time"})
+        df["dir"] = (df["close"] >= df["open"]).map({True: "up", False: "down"})
+        color = alt.Color("dir:N", legend=None, scale=alt.Scale(domain=["up", "down"], range=["#16A34A", "#DC2626"]))
+        base = alt.Chart(df).encode(x=alt.X("time:T", title=None, axis=alt.Axis(format="%H:%M")), color=color,
+                                    tooltip=[alt.Tooltip("time:T", format="%H:%M", title="Minute"),
+                                             alt.Tooltip("open:Q", format=",.2f"), alt.Tooltip("high:Q", format=",.2f"),
+                                             alt.Tooltip("low:Q", format=",.2f"), alt.Tooltip("close:Q", format=",.2f"),
+                                             alt.Tooltip("volume:Q", format=",.0f")])
+        wick = base.mark_rule().encode(y=alt.Y("low:Q", title=None, scale=alt.Scale(zero=False)), y2="high:Q")
+        body = base.mark_bar(size=2).encode(y="open:Q", y2="close:Q")
+        st.altair_chart((wick + body).properties(height=240), use_container_width=True)
+
+
+st.fragment(live_panel, run_every=60 if market_open(ticker) else None)()
 
 # ── Timeframe ───────────────────────────────────────────────────────────────
 with st.container(key="tfbar"):

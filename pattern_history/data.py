@@ -83,6 +83,13 @@ def fresh_since(ticker: str, now: datetime | None = None) -> datetime:
     return (datetime.combine(day, close_t, tz) + SETTLE).astimezone(timezone.utc)
 
 
+def market_open(ticker: str, now: datetime | None = None) -> bool:
+    """True during the exchange's normal weekday trading hours (holidays not known)."""
+    tz, open_t, close_t = _SESSIONS[market_of(ticker)]
+    now = (now or datetime.now(timezone.utc)).astimezone(tz)
+    return now.weekday() < 5 and open_t <= now.time() < close_t
+
+
 def freshness_stamp(ticker: str) -> str:
     """Changes exactly when saved prices for `ticker` go out of date (use as a cache key)."""
     return fresh_since(normalize_ticker(ticker)).strftime("%Y-%m-%dT%H:%MZ")
@@ -151,7 +158,7 @@ def _download(ticker: str, attempts: int = 3) -> pd.DataFrame:
     return df.astype(float)
 
 
-def load_daily(ticker: str, years: int = 25, use_cache: bool = True) -> pd.DataFrame:
+def load_daily(ticker: str, years: int = 25, use_cache: bool = True, live: bool = True) -> pd.DataFrame:
     """
     Return adjusted daily OHLCV (columns open/high/low/close/volume, ascending
     DatetimeIndex) for roughly the last `years` years.
@@ -180,6 +187,11 @@ def load_daily(ticker: str, years: int = 25, use_cache: bool = True) -> pd.DataF
             df.to_parquet(path)
         except Exception:
             pass  # cache is best-effort
+
+    if live and market_of(ticker) == "India":
+        from pattern_history.live import overlay_india
+
+        df = overlay_india(ticker, df)  # newest NSE days + today so far, from Upstox
 
     if years:
         cutoff = df.index[-1] - pd.DateOffset(years=years)
