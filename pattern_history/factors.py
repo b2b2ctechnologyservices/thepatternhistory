@@ -25,7 +25,7 @@ _FIXED = {
     "bow_tie_bull": "Bullish bow tie", "bow_tie_bear": "Bearish bow tie",
     # pattern self-labels
     "inside_bar": "Inside bar", "prior_red_bar": "Prior bar was red",
-    "prior_green_bar": "Prior bar was green", "close_based_invalidation": "Stop is on a close",
+    "prior_green_bar": "Prior bar was green", "close_based_invalidation": "Fails only on a closing price",
     "reversal_bar_through_50pct": "Reversal bar through 50% of prior bar",
     "bearish_reversal": "Bearish reversal", "bullish_reversal": "Bullish reversal",
     "bear_flag": "Bear flag", "bull_flag": "Bull flag", "flagpole": "Flagpole",
@@ -40,7 +40,7 @@ _FIXED = {
     "lower_volume_second_top": "Lower volume on 2nd top",
     "lower_volume_second_bottom": "Lower volume on 2nd bottom",
     "wide_range_bar": "Wide-range bar", "heavy_volume": "Heavy volume",
-    "exhaustion_at_high": "Exhaustion at the high", "selling_exhaustion_low": "Selling exhaustion at the low",
+    "exhaustion_at_high": "Exhaustion at the high", "selling_exhaustion_low": "Exhaustion at the low",
     "max_extension_above_ma20": "Max stretch above the 20-day average",
     "max_extension_below_ma20": "Max stretch below the 20-day average",
     "rubber_band_reversal": "Rubber-band reversal",
