@@ -4,7 +4,11 @@ name: India daily scan
 
 on:
   schedule:
-    - cron: "30 11 * * 1-5"   # 11:30 UTC = 5:00 PM IST, Mon-Fri
+    # GitHub often starts scheduled jobs hours late or skips them, so ask three
+    # times after the 3:30 PM IST close (10:00 UTC). Later runs just refresh it.
+    - cron: "45 10 * * 1-5"   # 4:15 PM IST
+    - cron: "15 12 * * 1-5"   # 5:45 PM IST
+    - cron: "30 15 * * 1-5"   # 9:00 PM IST
   workflow_dispatch:
 
 permissions:
@@ -30,6 +34,11 @@ jobs:
       - name: Publish to scan-data branch
         run: |
           cd scan/out
+          new=$(jq -r .trading_day india_meta.json)
+          old=$(curl -fsS "https://raw.githubusercontent.com/${{ github.repository }}/scan-data/india_meta.json" | jq -r .trading_day || echo "")
+          if [[ -n "$old" && "$new" < "$old" ]]; then
+            echo "Scan found $new but $old is already published; keeping the newer list."; exit 0
+          fi
           git init -q -b scan-data
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

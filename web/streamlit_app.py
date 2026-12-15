@@ -28,7 +28,7 @@ import streamlit as st
 import rules
 from pattern_history import doc_rules
 from pattern_history.catalog import RULE_DESC, RULE_NAME, RULES, YEARLY_CHECKS, YEARLY_DESC, YEARLY_NAME
-from pattern_history.data import MARKETS, DataError, ProviderBusy, load_daily, resolve
+from pattern_history.data import MARKETS, DataError, ProviderBusy, freshness_stamp, load_daily, resolve
 from pattern_history.factors import is_independent, label as factor_label, split as split_factors
 from pattern_history.plan import MIN_CONFIDENCE, MIN_R, todays_plans
 from pattern_history.history import directional, outlook, rule_stats
@@ -96,13 +96,14 @@ def _b64(name: str) -> str:
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False, max_entries=200)
-def get_history(ticker: str) -> dict:
-    """Every timeframe for a ticker: {"daily": TimeframeResult, "weekly": ..., "monthly": ..., "yearly": ...}."""
+def get_history(ticker: str, fresh: str) -> dict:
+    """Every timeframe for a ticker: {"daily": TimeframeResult, "weekly": ..., "monthly": ..., "yearly": ...}.
+    `fresh` (freshness_stamp) changes after each market close, so a new close is never hidden by this cache."""
     return scan_all(load_daily(ticker, years=0))
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False, max_entries=200)
-def get_plans(ticker: str, _prices: pd.DataFrame, last_date) -> tuple[dict, list[dict]]:
+def get_plans(ticker: str, _prices: pd.DataFrame, last_date, fresh: str) -> tuple[dict, list[dict]]:
     return todays_plans(ticker, _prices)
 
 
@@ -425,7 +426,7 @@ ticker, company = candidates[choice]["symbol"], candidates[choice]["name"]
 
 busy(f"Scanning {company} ({ticker})…")
 try:
-    results = get_history(ticker)
+    results = get_history(ticker, freshness_stamp(ticker))
 except ProviderBusy as e:
     strip.error(str(e)); footer(); st.stop()
 except DataError as e:
@@ -437,7 +438,7 @@ except Exception as e:
 
 daily_prices = results["daily"].bars
 currency = "₹" if market == "India" else "$"
-context, plans = get_plans(ticker, daily_prices, daily_prices.index[-1])
+context, plans = get_plans(ticker, daily_prices, daily_prices.index[-1], freshness_stamp(ticker))
 plan_by_pattern = {p["pattern"]: p for p in plans}
 day_close = float(daily_prices["close"].iloc[-1])
 

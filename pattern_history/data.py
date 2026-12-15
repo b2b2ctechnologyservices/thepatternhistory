@@ -2,7 +2,11 @@
 Daily price data for ThePatternHistory.
 
 - Source: yfinance, split/dividend-adjusted (auto_adjust=True), full history.
-- Cache: one parquet file per ticker under CACHE_DIR, refreshed once per day.
+- Cache: one parquet file per ticker under CACHE_DIR. It is reused only while
+  it is still current for that stock's exchange (see freshness_stamp): after
+  each market close it is refreshed, and during market hours it is refreshed
+  every 15 minutes. The server clock is UTC, so this is worked out in each
+  exchange's own time zone, never with the server's calendar date.
 - Tickers: US symbols as-is (AAPL, BRK-B), Indian NSE symbols with ".NS".
 """
 
@@ -10,8 +14,9 @@ from __future__ import annotations
 
 import os
 import re
-from datetime import date
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
@@ -33,6 +38,54 @@ def normalize_ticker(raw: str) -> str:
     if not t or not _TICKER_RE.match(t):
         raise DataError(f"'{raw}' doesn't look like a ticker. Try e.g. AAPL or RELIANCE.NS.")
     return t
+
+
+# Exchange hours in local time. Yahoo's daily bar can take a few minutes after
+# the close to settle, so the "closed" refresh happens SETTLE after the bell.
+_SESSIONS = {
+    "US": (ZoneInfo("America/New_York"), time(9, 30), time(16, 0)),
+    "India": (ZoneInfo("Asia/Kolkata"), time(9, 15), time(15, 30)),
+}
+SETTLE = timedelta(minutes=30)
+INTRADAY_REFRESH = timedelta(minutes=15)
+
+
+def market_of(ticker: str) -> str:
+    return "India" if ticker.upper().endswith((".NS", ".BO")) else "US"
+
+
+def fresh_since(ticker: str, now: datetime | None = None) -> datetime:
+    """
+    The moment after which saved prices for `ticker` count as current (UTC).
+
+    - Market open (or within SETTLE of the close): the start of the current
+      15-minute slot, so today's still-forming bar keeps updating.
+    - Otherwise: SETTLE after the latest weekday close, so the first visit
+      after the close always fetches the finished day.
+    Exchange holidays are treated like normal weekdays: on those days a stock
+    someone is viewing is re-downloaded at most every 15 minutes during the
+    usual hours. Cheaper than keeping a holiday calendar.
+    """
+    tz, open_t, close_t = _SESSIONS[market_of(ticker)]
+    now = (now or datetime.now(timezone.utc)).astimezone(tz)
+    day = now.date()
+    if now.weekday() < 5:
+        opens = datetime.combine(day, open_t, tz)
+        settled = datetime.combine(day, close_t, tz) + SETTLE
+        if opens <= now < settled:
+            slot = now.replace(minute=now.minute - now.minute % 15, second=0, microsecond=0)
+            return slot.astimezone(timezone.utc)
+        if now >= settled:
+            return settled.astimezone(timezone.utc)
+    day -= timedelta(days=1)
+    while day.weekday() >= 5:
+        day -= timedelta(days=1)
+    return (datetime.combine(day, close_t, tz) + SETTLE).astimezone(timezone.utc)
+
+
+def freshness_stamp(ticker: str) -> str:
+    """Changes exactly when saved prices for `ticker` go out of date (use as a cache key)."""
+    return fresh_since(normalize_ticker(ticker)).strftime("%Y-%m-%dT%H:%MZ")
 
 
 def _cache_path(ticker: str) -> Path:
@@ -108,8 +161,8 @@ def load_daily(ticker: str, years: int = 25, use_cache: bool = True) -> pd.DataF
 
     df = None
     if use_cache and path.exists():
-        modified = date.fromtimestamp(path.stat().st_mtime)
-        if modified == date.today():
+        modified = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+        if modified >= fresh_since(ticker):
             try:
                 df = pd.read_parquet(path)
             except Exception:
