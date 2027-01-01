@@ -1,0 +1,11 @@
+{
+ "market": "India",
+ "trading_day": "2027-01-01",
+ "stocks_listed": 2601,
+ "stocks_with_prices": 2601,
+ "stocks_current": 2578,
+ "with_pattern": 1306,
+ "volume_shockers": 154,
+ "made_at_utc": "2027-01-01T11:56Z",
+ "seconds": 154
+}
